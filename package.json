@@ -1,0 +1,14 @@
+{
+  "name": "opomp",
+  "version": "0.1.0",
+  "description": "Optimized omp extension",
+  "type": "module",
+  "files": [
+    "extension.ts"
+  ],
+  "omp": {
+    "extensions": [
+      "./extension.ts"
+    ]
+  }
+}
