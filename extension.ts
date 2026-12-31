@@ -175,7 +175,8 @@ export default function oppiOmp(pi: ExtensionAPI) {
 		});
 	});
 	pi.on("tool_result", event => {
-		if (event.toolName !== "bash") return;
+		// Preserve successful bash output; cap only error results.
+		if (event.toolName !== "bash" || !event.isError) return;
 		const content = shapeBashContent(event.content);
 		return content === event.content ? undefined : { content };
 	});
