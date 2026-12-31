@@ -9,10 +9,23 @@ oppi is Pi 1.2.0 plus `extension/oppi.ts`, reworked from Harness Leaderboard tra
 ## What is ported
 
 - Bash and write argument aliases, implemented with deferred same-name wrappers that delegate through `ctx.invokeTool`.
-- Bash output head/tail truncation through `tool_result`, controlled by `OPPI_MAX_OUTPUT_CHARS` (default `12000`).
+- Bash error output head/tail truncation through `tool_result`, controlled by `OPPI_MAX_OUTPUT_CHARS` (default `12000`); successful bash results are left unchanged.
 - A small autonomous-agent prompt addition through `before_agent_start`.
 
 Native read/edit behavior, native tool descriptions, and user tool selections are preserved. The wrappers register at `session_start` so omp's native metadata remains available.
+
+## How opomp improves omp's defaults
+
+Loading the extension is opt-in; without opomp loaded, its changes are not applied. The port changes the model-facing interface around native tools rather than replacing omp's execution engine.
+
+| Default omp behavior | opomp change | Why it helps |
+| --- | --- | --- |
+| Bash requires `command` and numeric `timeout`; write requires `path` and `content`. | Accepts Pi-style aliases such as `cmd`, `script`, `timeoutSeconds`, `file_path`, and `contents`. | Prevents otherwise valid calls from other harnesses from failing validation. |
+| Bash errors can contain large output that is important to diagnose. | Caps model-visible bash error text at `OPPI_MAX_OUTPUT_CHARS`, preserving head and tail with a truncation marker. | Bounds error context without hiding successful output. Native artifacts and execution remain unchanged. |
+| omp's prompt is comprehensive but does not include oppi's autonomous and task-fact guidance. | Appends a small prompt block with those instructions. | Makes behavior more consistent across models at a measured, explicit prompt cost. |
+| Native tool metadata and disabled states are user-controlled. | Registers wrappers at `session_start`, reuses native descriptions, and marks disabled tools inactive. | Avoids hiding native guidance or unexpectedly enabling tools. |
+
+The port does not claim to improve omp's native timeout, background-job, read/edit, or carriage-return behavior; those remain native.
 
 ## Why opomp does not completely mimic oppi
 
@@ -35,12 +48,21 @@ From this repository directory:
 omp --extension "$PWD/extension.ts" "your task"
 ```
 
-## Benchmark
+## Tests
+
+Run the project tests from this directory:
 
 ```bash
-python3 benchmark.py
+python3 -m unittest discover -s tests -p 'test_*.py'
 ```
 
-The harness runs matched scripted tasks with and without the extension using a local mock model. It records model-visible prompt/schema sizes, tool success, validation errors, output truncation, and write side effects. It does not measure model latency or answer quality.
+The suite uses Python's standard-library `unittest` and a local scripted mock model. Each test runs matched omp sessions with and without the extension in fresh temporary working directories and isolated `PI_CODING_AGENT_DIR`s. `reasoning: false` suppresses thinking probes; no external model tokens are used.
 
-The saved results are in `benchmark-results.json`.
+Coverage includes:
+
+- Bash and write aliases, including canonical write regression coverage.
+- Prompt append behavior.
+- Bash error output capping with `OPPI_MAX_OUTPUT_CHARS=200`.
+- Successful bash output remaining complete when the same limit is set.
+
+The integration harness records prompt/schema sizes, unique tool results deduplicated by `tool_call_id`, validation errors, truncation markers, command failure, and exact file contents. These are test diagnostics, not benchmark scores or token measurements.
