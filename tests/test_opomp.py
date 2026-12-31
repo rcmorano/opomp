@@ -9,10 +9,11 @@ import shutil
 import subprocess
 import tempfile
 import threading
+import unittest
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from pathlib import Path
 
-ROOT = Path(__file__).resolve().parent
+ROOT = Path(__file__).resolve().parents[1]
 EXTENSION = ROOT / "extension.ts"
 OMP = shutil.which("omp") or "omp"
 
@@ -38,15 +39,33 @@ SCENARIOS = {
             {"path": "canonical.txt", "content": "canonical-ok\n"},
         ],
     },
-    "output_cap": {
-        "prompt": "Produce bounded output.",
+    "output_cap_error": {
+        "prompt": "Produce bounded error output.",
         "script": [
             {
                 "tool_calls": [
                     {
                         "name": "bash",
                         "arguments": {
-                            "command": "python3 -c 'print(\"HEAD\"); print(\"x\"*2000); print(\"TAIL\")'"
+                            "command": "printf 'HEAD\\n'; seq 1 2000; printf 'TAIL\\n'; exit 1"
+                        },
+                    }
+                ]
+            },
+            {"content": "done"},
+        ],
+        "expect": "HEAD",
+        "env": {"OPPI_MAX_OUTPUT_CHARS": "200"},
+    },
+    "output_cap_success": {
+        "prompt": "Produce complete successful output.",
+        "script": [
+            {
+                "tool_calls": [
+                    {
+                        "name": "bash",
+                        "arguments": {
+                            "command": "printf 'HEAD\\n'; seq 1 2000; printf 'TAIL\\n'"
                         },
                     }
                 ]
@@ -258,6 +277,7 @@ def run_one(name, scenario, use_extension):
                 "validation_errors": len(tool_text) - len(successful_tools),
                 "file_ok": file_ok,
                 "output_truncated": "chars omitted" in joined_tools,
+                "command_failed": "[exit code " in joined_tools,
                 "exit_code": result.returncode,
                 "stderr": result.stderr[-500:],
             }
@@ -266,15 +286,46 @@ def run_one(name, scenario, use_extension):
             server.close()
 
 
-def main():
-    results = {}
-    for name, scenario in SCENARIOS.items():
-        results[name] = {
-            "without": run_one(name, scenario, False),
-            "with": run_one(name, scenario, True),
-        }
-    print(json.dumps(results, indent=2))
+def run_pair(name):
+    scenario = SCENARIOS[name]
+    return run_one(name, scenario, False), run_one(name, scenario, True)
+
+
+class OpompIntegrationTests(unittest.TestCase):
+    def test_bash_aliases(self):
+        without, with_ = run_pair("bash_alias")
+        self.assertEqual(without["validation_errors"], 1)
+        self.assertFalse(without["tool_output_ok"])
+        self.assertTrue(with_["tool_output_ok"])
+        self.assertEqual(with_["validation_errors"], 0)
+
+    def test_write_aliases_and_canonical_writes(self):
+        without, with_ = run_pair("write_alias")
+        self.assertFalse(without["file_ok"])
+        self.assertEqual(without["validation_errors"], 1)
+        self.assertTrue(with_["file_ok"])
+        self.assertEqual(with_["validation_errors"], 0)
+
+    def test_prompt_append(self):
+        without, with_ = run_pair("prompt_append")
+        self.assertFalse(without["oppi_prompt"])
+        self.assertTrue(with_["oppi_prompt"])
+        self.assertGreater(with_["prompt_chars"], without["prompt_chars"])
+
+    def test_output_cap_applies_to_bash_errors(self):
+        without, with_ = run_pair("output_cap_error")
+        self.assertTrue(without["command_failed"])
+        self.assertFalse(without["output_truncated"])
+        self.assertTrue(with_["output_truncated"])
+        self.assertLess(with_["tool_result_chars"], without["tool_result_chars"])
+
+    def test_output_cap_preserves_successful_bash_output(self):
+        without, with_ = run_pair("output_cap_success")
+        self.assertFalse(without["command_failed"])
+        self.assertFalse(with_["command_failed"])
+        self.assertFalse(with_["output_truncated"])
+        self.assertGreater(with_["tool_result_chars"], 1000)
 
 
 if __name__ == "__main__":
-    main()
+    unittest.main()
